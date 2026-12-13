@@ -6,6 +6,7 @@ Used by seed.py (first-run bootstrap) and the admin reset-to-defaults route.
 DEFAULT_SETTINGS = {
     "portal_title": "Exam and CTF Portal - DEF CON Las Vegas - 2026",
     "portal_subtitle": "Breaking the Cloud Layer - Modern and Practical Attacks on AWS, Azure, GCP, Aliyun, Railway and Vercel",
+    "portal_disabled": "false",
     "registration_open": "true",
     "registration_code": "",
     "scoreboard_enabled": "false",

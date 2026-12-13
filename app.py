@@ -30,9 +30,15 @@ def create_app():
 
     @login_manager.user_loader
     def load_user(user_id):
-        # Returning None for deactivated users kills their existing sessions
+        # Returning None for deactivated users kills their existing sessions.
+        # Same for non-admins while the portal is disabled, so flipping the
+        # switch also ends sessions that were already signed in.
+        from blueprints.auth import portal_disabled
+
         user = db.session.get(User, int(user_id))
         if user is None or not user.is_active:
+            return None
+        if user.role != "admin" and portal_disabled():
             return None
         return user
 

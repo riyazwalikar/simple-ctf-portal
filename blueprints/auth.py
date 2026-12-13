@@ -13,6 +13,12 @@ from utils import get_setting
 
 auth_bp = Blueprint("auth", __name__)
 
+PORTAL_DISABLED_MESSAGE = "The CTF portal is currently disabled."
+
+
+def portal_disabled():
+    return get_setting("portal_disabled", "false") == "true"
+
 
 def is_safe_redirect(target):
     """Only allow local, relative redirect targets (no //host, no schemes)."""
@@ -73,6 +79,10 @@ def index():
 def register():
     if current_user.is_authenticated:
         return redirect(url_for("student.dashboard"))
+
+    if portal_disabled():
+        flash(PORTAL_DISABLED_MESSAGE, "error")
+        return redirect(url_for("auth.login"))
 
     if get_setting("registration_open", "true") != "true":
         flash("Registration is currently closed.", "error")
@@ -139,6 +149,11 @@ def login():
 
         if not user.is_active:
             flash("Invalid username or password.", "error")
+            return render_template("auth/login.html", form=form)
+
+        # Admins stay exempt, otherwise disabling the portal locks everyone out
+        if portal_disabled() and user.role != "admin":
+            flash(PORTAL_DISABLED_MESSAGE, "error")
             return render_template("auth/login.html", form=form)
 
         login_user(user)
