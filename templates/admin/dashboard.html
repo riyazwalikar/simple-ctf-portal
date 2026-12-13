@@ -25,12 +25,15 @@
     <a href="{{ url_for('admin.settings') }}" class="btn btn-secondary">Settings</a>
   </div>
 
-  <h3>Recent Submissions</h3>
+  <h3>Recent Submissions <span class="muted">(last 100)</span></h3>
   {% if recent_submissions %}
-    <form method="POST" action="{{ url_for('admin.submissions_clear') }}" class="inline-form" onsubmit="return confirm('Delete all submissions? This also empties the scoreboard and cannot be undone.')">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <button type="submit" class="btn btn-sm btn-danger">Clear Submissions</button>
-    </form>
+    <div class="header-actions">
+      <a href="{{ url_for('admin.submissions_export') }}" class="btn btn-sm btn-secondary">Export CSV</a>
+      <form method="POST" action="{{ url_for('admin.submissions_clear') }}" class="inline-form" onsubmit="return confirm('Delete all submissions? This also empties the scoreboard and cannot be undone.')">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="btn btn-sm btn-danger">Clear Submissions</button>
+      </form>
+    </div>
   <div class="table-scroll">
     <table class="table">
       <thead>
@@ -69,7 +72,7 @@
       </tbody>
     </table>
   </div>
-  <p class="muted hint">Click a row for the submitted flag, source IP and exact time.</p>
+  <p class="muted hint">Click a row for the submitted flag, source IP and exact time. Export CSV includes every submission, not only these 100.</p>
   {% else %}
   <p class="muted">No submissions yet.</p>
   {% endif %}

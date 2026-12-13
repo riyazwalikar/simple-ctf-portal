@@ -1,4 +1,7 @@
+import csv
+import io
 import os
+from datetime import datetime, timezone
 
 from flask import (
     Blueprint,
@@ -8,6 +11,7 @@ from flask import (
     redirect,
     url_for,
     flash,
+    Response,
 )
 from flask_login import current_user
 from flask_wtf import FlaskForm
@@ -35,6 +39,7 @@ from utils import (
     remove_logo,
 )
 from sqlalchemy import desc, func
+from sqlalchemy.orm import joinedload
 
 admin_bp = Blueprint("admin", __name__)
 
@@ -89,6 +94,7 @@ class SettingsForm(FlaskForm):
     footer_text = StringField("Footer Text", validators=[Optional(), Length(max=255)])
     logo = FileField("Logo (PNG, JPEG, GIF, WebP; max 2MB)", validators=[Optional()])
     remove_logo = BooleanField("Remove current logo")
+    portal_disabled = BooleanField("CTF Portal Disabled")
     registration_open = BooleanField("Registration Open")
     registration_code = StringField("Registration Code", validators=[Optional(), Length(max=64)])
     scoreboard_enabled = BooleanField("Scoreboard Enabled")
@@ -96,6 +102,35 @@ class SettingsForm(FlaskForm):
 
 class DeleteForm(FlaskForm):
     pass  # CSRF protection only
+
+
+# ---------------------------------------------------------------------------
+# CSV export helpers
+# ---------------------------------------------------------------------------
+
+def _csv_cell(value):
+    """Defuse spreadsheet formula injection: submitted flags and user-set
+    fields are attacker-controlled and land in a file opened with Excel."""
+    text = "" if value is None else str(value)
+    if text[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
+def _csv_response(prefix, header, rows):
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(header)
+    for row in rows:
+        writer.writerow([_csv_cell(c) for c in row])
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    return Response(
+        buf.getvalue(),
+        mimetype="text/csv",
+        headers={
+            "Content-Disposition": f'attachment; filename="{prefix}-{stamp}.csv"'
+        },
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -117,8 +152,11 @@ def dashboard():
     solve_count = db.session.query(func.count()).select_from(distinct_solves).scalar()
 
     recent = (
-        Submission.query.order_by(desc(Submission.submitted_at))
-        .limit(20)
+        Submission.query.options(
+            joinedload(Submission.user), joinedload(Submission.challenge)
+        )
+        .order_by(desc(Submission.submitted_at))
+        .limit(100)
         .all()
     )
 
@@ -128,6 +166,48 @@ def dashboard():
         challenge_count=challenge_count,
         solve_count=solve_count,
         recent_submissions=recent,
+    )
+
+
+@admin_bp.route("/submissions/export")
+@admin_required
+def submissions_export():
+    """Every submission (not just the 100 shown on the dashboard) as CSV."""
+    subs = (
+        Submission.query.options(
+            joinedload(Submission.user), joinedload(Submission.challenge)
+        )
+        .order_by(desc(Submission.submitted_at))
+        .all()
+    )
+    rows = [
+        (
+            s.id,
+            s.user.username if s.user else "",
+            s.user.email if s.user else "",
+            s.challenge.title if s.challenge else "",
+            s.challenge.category if s.challenge else "",
+            s.submitted_flag,
+            "correct" if s.is_correct else "incorrect",
+            s.ip_address or "",
+            s.submitted_at.strftime("%Y-%m-%d %H:%M:%S") if s.submitted_at else "",
+        )
+        for s in subs
+    ]
+    return _csv_response(
+        "submissions",
+        [
+            "id",
+            "username",
+            "email",
+            "challenge",
+            "category",
+            "submitted_flag",
+            "result",
+            "ip_address",
+            "submitted_at_utc",
+        ],
+        rows,
     )
 
 
@@ -208,12 +288,41 @@ def challenge_delete(cid):
 # Users
 # ---------------------------------------------------------------------------
 
+# Sort keys for the users table; score is computed, so sorting happens in
+# Python rather than SQL.
+USER_SORT_KEYS = {
+    "username": lambda u, score: u.username.lower(),
+    "display_name": lambda u, score: (u.display_name or "").lower(),
+    "email": lambda u, score: u.email.lower(),
+    "role": lambda u, score: u.role,
+    "is_active": lambda u, score: bool(u.is_active),
+    "score": lambda u, score: score,
+    "created_at": lambda u, score: u.created_at or datetime.min,
+}
+
+
 @admin_bp.route("/users")
 @admin_required
 def users():
+    sort = request.args.get("sort", "id")
+    direction = request.args.get("dir", "asc")
+    if direction not in ("asc", "desc"):
+        direction = "asc"
+
     users = User.query.order_by(User.id).all()
     scores = {u.id: user_score(u) for u in users}
-    return render_template("admin/users.html", users=users, scores=scores)
+
+    if sort in USER_SORT_KEYS:
+        key = USER_SORT_KEYS[sort]
+        users.sort(key=lambda u: key(u, scores[u.id]), reverse=direction == "desc")
+    else:
+        sort = "id"
+        if direction == "desc":
+            users.reverse()
+
+    return render_template(
+        "admin/users.html", users=users, scores=scores, sort=sort, dir=direction
+    )
 
 
 @admin_bp.route("/users/new", methods=["GET", "POST"])
@@ -347,6 +456,9 @@ def settings():
         set_setting("portal_title", form.portal_title.data)
         set_setting("portal_subtitle", form.portal_subtitle.data)
         set_setting("footer_text", form.footer_text.data or "")
+        set_setting(
+            "portal_disabled", "true" if form.portal_disabled.data else "false"
+        )
         set_setting("registration_open", "true" if form.registration_open.data else "false")
         set_setting("registration_code", form.registration_code.data or "")
         set_setting(
@@ -375,6 +487,7 @@ def settings():
         )
         form.portal_subtitle.data = get_setting("portal_subtitle", "")
         form.footer_text.data = get_setting("footer_text", "Build Break Repeat")
+        form.portal_disabled.data = get_setting("portal_disabled", "false") == "true"
         form.registration_open.data = get_setting("registration_open", "true") == "true"
         form.registration_code.data = get_setting("registration_code", "")
         form.scoreboard_enabled.data = (
@@ -388,9 +501,9 @@ def settings():
 # Scoreboard (admin view: totals + per-category top scorers)
 # ---------------------------------------------------------------------------
 
-@admin_bp.route("/scoreboard")
-@admin_required
-def scoreboard():
+def _scoreboard_data():
+    """Rows + categories for the admin scoreboard, honouring ?category and
+    ?sort. Shared by the HTML view and the CSV export."""
     sort = request.args.get("sort", "desc")
     if sort not in ("asc", "desc"):
         sort = "desc"
@@ -441,6 +554,13 @@ def scoreboard():
     else:
         rows.sort(key=lambda r: r["total"], reverse=(sort == "desc"))
 
+    return rows, categories, selected_category, sort
+
+
+@admin_bp.route("/scoreboard")
+@admin_required
+def scoreboard():
+    rows, categories, selected_category, sort = _scoreboard_data()
     return render_template(
         "admin/scoreboard.html",
         rows=rows,
@@ -448,6 +568,26 @@ def scoreboard():
         selected_category=selected_category,
         sort=sort,
     )
+
+
+@admin_bp.route("/scoreboard/export")
+@admin_required
+def scoreboard_export():
+    rows, categories, selected_category, _ = _scoreboard_data()
+    if selected_category:
+        header = ["rank", "display_name", "username", f"{selected_category} points"]
+        data = [
+            (i, r["display_name"], r["username"], r["per_category"][selected_category])
+            for i, r in enumerate(rows, 1)
+        ]
+    else:
+        header = ["rank", "display_name", "username", "total"] + categories
+        data = [
+            (i, r["display_name"], r["username"], r["total"])
+            + tuple(r["per_category"].get(c, 0) for c in categories)
+            for i, r in enumerate(rows, 1)
+        ]
+    return _csv_response("scoreboard", header, data)
 
 
 @admin_bp.route("/scoreboard/clear", methods=["POST"])

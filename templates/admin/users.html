@@ -1,4 +1,8 @@
 {% extends "base.html" %}
+{% macro sort_th(key, label) %}
+  {%- set next_dir = 'desc' if sort == key and dir == 'asc' else 'asc' %}
+  <th><a href="{{ url_for('admin.users', sort=key, dir=next_dir) }}" class="sort-head">{{ label }}<span class="sort-link">{{ '\u25b2' if sort == key and dir == 'asc' else ('\u25bc' if sort == key else '\u21c5') }}</span></a></th>
+{%- endmacro %}
 {% block content %}
 <div class="admin-page">
   <div class="admin-header">
@@ -18,12 +22,13 @@
       <thead>
         <tr>
           <th><input type="checkbox" aria-label="Select all users" onclick="document.querySelectorAll('.user-select').forEach(c => c.checked = this.checked)"></th>
-          <th>Username</th>
-          <th>Display Name</th>
-          <th>Email</th>
-          <th>Role</th>
-          <th>Active</th>
-          <th>Score</th>
+          {{ sort_th('username', 'Username') }}
+          {{ sort_th('display_name', 'Display Name') }}
+          {{ sort_th('email', 'Email') }}
+          {{ sort_th('role', 'Role') }}
+          {{ sort_th('is_active', 'Active') }}
+          {{ sort_th('score', 'Score') }}
+          {{ sort_th('created_at', 'Registered') }}
           <th>Actions</th>
         </tr>
       </thead>
@@ -41,6 +46,7 @@
           <td><span class="badge badge-role">{{ user.role }}</span></td>
           <td>{{ 'Yes' if user.is_active else 'No' }}</td>
           <td>{{ scores.get(user.id, 0) }}</td>
+          <td class="muted">{{ user.created_at.strftime('%Y-%m-%d %H:%M UTC') if user.created_at else '-' }}</td>
           <td class="actions">
             <a href="{{ url_for('admin.user_edit', uid=user.id) }}" class="btn btn-sm btn-secondary">Edit</a>
             <form method="POST" action="{{ url_for('admin.user_reset_password', uid=user.id) }}" class="inline-form inline-form-password" onsubmit="return confirm('Reset password for this user?')">

@@ -166,6 +166,13 @@ h4 { font-size: 1rem; margin-bottom: 0.5rem; color: var(--muted); }
 }
 .sort-link:hover { color: var(--text); }
 
+.sort-head {
+  color: inherit;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.sort-head:hover .sort-link { color: var(--text); }
+
 .header-nav {
   display: flex;
   align-items: center;
